@@ -12,7 +12,7 @@
 <link rel="preload" href="fonts/sora-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face{font-family:Sora;font-style:normal;font-weight:400 800;font-display:swap;src:url(fonts/sora-latin.woff2) format('woff2')}
-:root{color-scheme:light dark;--sand:light-dark(#c9a46a,#d9b98a);
+:root{color-scheme:light dark;--five:light-dark(#2f5bea,#8b97ff);
 --bg:light-dark(#f3e3c3,#1f1310);--panel:light-dark(#e6cfa3,#2c1b16);--ink:light-dark(#2a1712,#f6e9d6);--mute:light-dark(#6b4a37,#b89a85);
 --ok:light-dark(#0f8f7d,#43e0c6);--low:light-dark(#c2410c,#ff8a5c);--line:light-dark(#2a171233,#f6e9d622)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -69,7 +69,7 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
 .tone{display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:22px;padding:4px 12px 4px 4px;font-weight:600}
 .dot{display:grid;place-items:center;border-radius:50%;font-weight:800;font-size:13px;line-height:1}
 .tone .dot{width:30px;height:30px}.tone small{color:var(--mute);font-weight:400}
-.r0{background:var(--ink);color:var(--bg)}.r1{background:var(--ok);color:#06231e}.r2{background:var(--sand);color:#2a1712}.r3{background:var(--low);color:#2a0d02}
+.r0{background:var(--ink);color:var(--bg)}.r1{background:var(--ok);color:#06231e}.r2{background:var(--five);color:light-dark(#fff,#0b1240)}.r3{background:var(--low);color:#2a0d02}
 .board{display:grid;grid-template-columns:30px repeat(6,minmax(0,1fr));background:var(--panel);border-radius:20px;padding:10px 10px 14px 4px}
 .board .h{text-align:center;font-weight:800;font-size:14px;padding-bottom:6px;color:var(--mute)}
 .board .n{display:grid;place-items:center;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
@@ -238,40 +238,64 @@ $('strings').addEventListener('click',e=>{
  play(freq(m));
  lock=i;
  $('auto').checked=false;
- hist=[];drawStrings(i);
+ tracker.reset();drawStrings(i);
 });
 $('auto').addEventListener('change',e=>{if(e.target.checked){lock=-1;drawStrings()}});
 $('tuning').addEventListener('change',e=>{tIdx=+e.target.value;store.set('tuning',tIdx);done.clear();lock=-1;$('auto').checked=true;drawStrings()});
 $('aDn').addEventListener('click',()=>setA(A4-1));
 $('aUp').addEventListener('click',()=>setA(A4+1));
 
-// pitch detection (YIN)
+// ENGINE-START — détection de hauteur (YIN) + suivi de la corde jouée
+const centsOf=(f,ref)=>1200*Math.log2(f/ref);
 let d=null,cm=null;
 function detect(x,sr){
- const n=x.length;let rms=0;for(let i=0;i<n;i++)rms+=x[i]*x[i];rms=Math.sqrt(rms/n);
- if(rms<0.008)return -1;
+ const n=x.length;
  const minT=Math.floor(sr/1100),maxT=Math.min(Math.floor(sr/60),n>>1),W=n-maxT;
  if(!d||d.length!==maxT+2){d=new Float32Array(maxT+2);cm=new Float32Array(maxT+2)}
  for(let t=1;t<=maxT+1;t++){let s=0;for(let j=0;j<W;j++){const v=x[j]-x[j+t];s+=v*v}d[t]=s}
  let run=0;cm[0]=1;for(let t=1;t<=maxT+1;t++){run+=d[t];cm[t]=run?d[t]*t/run:1}
  let tau=-1;
- for(let t=minT;t<=maxT;t++){if(cm[t]<0.15){while(t+1<=maxT&&cm[t+1]<cm[t])t++;tau=t;break}}
- if(tau<0)return -1;
+ for(let t=minT;t<=maxT;t++){if(cm[t]<0.2){while(t+1<=maxT&&cm[t+1]<cm[t])t++;tau=t;break}}
+ if(tau<0)return null;
+ // erreur d'octave vers l'aigu : la vraie période est un multiple nettement plus « périodique »
+ for(const k of[2,3]){const c=Math.round(k*tau);if(c+3>maxT)break;let m=c-3;for(let t=c-2;t<=c+3;t++)if(cm[t]<cm[m])m=t;
+  if(cm[m]<cm[tau]*0.6&&cm[m]<0.12){tau=m;break}}
  const a=cm[tau-1],b=cm[tau],c=cm[tau+1],den=a+c-2*b;
  const tt=den?tau+(a-c)/(2*den):tau;
- return sr/tt;
+ return {f:sr/tt,q:b};
 }
+function makeTracker(){
+ let hist=[],prev=0,peak=0,idx=-1,cand=0;
+ const reset=()=>{hist=[];idx=-1;cand=0};
+ const med=()=>{const s=[...hist].sort((a,b)=>a-b);return s[s.length>>1]};
+ return {reset,push(x,sr,t,refs){
+  let e=0;for(let i=0;i<x.length;i++)e+=x[i]*x[i];const rms=Math.sqrt(e/x.length);
+  if(rms<0.005){reset();peak=0;prev=rms;return null}
+  if(rms>prev*1.8){reset();peak=rms} // nouvelle attaque : nouvelle note
+  prev=rms;peak=Math.max(peak,rms);
+  if(rms<peak*0.08)return null;        // fin de note : la résonance des autres cordes domine
+  const r=detect(x,sr);if(!r||r.f>1100)return null;
+  let f=r.f;
+  if(hist.length){
+   const c=centsOf(f,med());
+   for(const k of[1200,-1200,1902,-1902])if(Math.abs(c-k)<60){f*=2**(-k/1200);break} // replie octave / quinte+octave
+   if(Math.abs(centsOf(f,med()))>100){reset()}                                           // vraie nouvelle note
+  }
+  hist.push(f);if(hist.length>7)hist.shift();
+  const fm=med();
+  if(idx===-1){if(++cand<3)return null; // attendre 3 lectures concordantes (~150 ms)
+   let best=1e9;refs.forEach((rf,i)=>{const c=Math.abs(centsOf(fm,rf));if(c<best){best=c;idx=i}});
+   if(best>350)idx=-2}
+  return {f:fm,idx:idx>=0?idx:-1};
+ }};
+}
+// ENGINE-END
 
-const centsOf=(f,ref)=>1200*Math.log2(f/ref);
-
-function show(f){
+function show(f,idx){
  const dial=$('dial');
- if(f<0){dial.classList.remove('ok','off');return}
  const s=TUNINGS[tIdx][1];
- let idx=lock;
- if(idx<0||$('auto').checked){let best=1e9;s.forEach((m,i)=>{const c=Math.abs(centsOf(f,freq(m)));if(c<best){best=c;idx=i}});
-  if(best>350)idx=-1}
- let target,name;
+ if(lock>=0&&!$('auto').checked)idx=lock;
+ let target;
  if(idx>=0){target=s[idx]}else{target=Math.round(69+12*Math.log2(f/A4))}
  const c=centsOf(f,freq(target));
  const shown=Math.max(-50,Math.min(50,c));
@@ -293,19 +317,18 @@ function show(f){
  if(!curEl||+curEl.dataset.i!==idx)drawStrings(idx);
 }
 
+const tracker=makeTracker();
 function loop(t){
  if(!an)return;
  requestAnimationFrame(loop);
  if(t-last<50)return;last=t;
  an.getFloatTimeDomainData(buf);
- const f=detect(buf,ctx.sampleRate);
- if(f<0||f>1100){if(hist.length&&t-hist.at(-1).t>600){hist=[];$('hint').textContent='Pincez une corde';$('dial').classList.remove('ok','off')}return}
- const med=hist.length?[...hist.map(h=>h.f)].sort((a,b)=>a-b)[hist.length>>1]:f;
- if(Math.abs(centsOf(f,med))>80)hist=[];
- hist.push({f,t});if(hist.length>7)hist.shift();
- const sorted=hist.map(h=>h.f).sort((a,b)=>a-b);
- show(sorted[sorted.length>>1]);
+ const s=TUNINGS[tIdx][1],manual=lock>=0&&!$('auto').checked;
+ const r=tracker.push(buf,ctx.sampleRate,t,(manual?[s[lock]]:s).map(freq));
+ if(!r){if(t-seen>700&&seen){seen=0;$('hint').textContent='Pincez une corde';$('dial').classList.remove('ok','off')}return}
+ seen=t;show(r.f,manual?lock:r.idx);
 }
+let seen=0;
 
 let wake=null;
 document.addEventListener('visibilitychange',async()=>{if(stream&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}});
