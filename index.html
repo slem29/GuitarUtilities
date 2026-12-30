@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Accordeur de guitare</title>
-<meta name="claude:search" content="Accordeur de guitare acoustique pour téléphone : il écoute la corde au micro et montre avec une aiguille si la note est trop basse, trop haute ou juste. Un onglet Accords affiche sur un manche vertical toutes les notes d'un accord choisi, en couleur selon leur rôle, et un onglet Transposer décale une grille d'accords cochés d'un nombre de demi-tons. Fond palissandre sombre, aiguille et cordes façon incrustation de nacre ; comme un tuner chromatique ou une pédale d'accordage.">
+<meta name="claude:search" content="Accordeur de guitare acoustique pour téléphone : il écoute la corde au micro et montre avec une aiguille si la note est trop basse, trop haute ou juste. Un onglet Accords affiche sur un manche vertical toutes les notes d'un accord choisi, en couleur selon leur rôle, et un onglet Transposer décale une grille d'accords cochés d'un nombre de demi-tons, puis montre les diagrammes de doigtés standard des accords obtenus. Fond palissandre sombre, aiguille et cordes façon incrustation de nacre ; comme un tuner chromatique ou une pédale d'accordage.">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1f1310">
 <link rel="icon" href="icon-192.png">
@@ -101,6 +101,15 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
 .to{background:var(--ink);color:var(--bg);font-weight:800;font-size:17px;padding:6px 10px;text-align:start}
 .tlist li.skip .to{background:transparent;color:var(--mute);font-weight:600;font-size:15px}
 .x{background:transparent;color:var(--mute);font-size:22px}
+.diag{display:flex;flex-direction:column;gap:12px;border-top:2px solid var(--line);padding-top:16px}
+h3{font-size:22px;line-height:1.1;margin:0;font-weight:800}
+.chips.wrap{flex-wrap:wrap}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.dcard{background:var(--panel);border-radius:18px;padding:10px 8px 8px;display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:800;font-size:19px}
+.dcard svg{width:100%;max-width:170px}
+.dcard small{font-weight:600;font-size:13px;color:var(--mute)}
+.dcard.lit{outline:3px solid var(--ok)}
+.dg text{font-family:Sora,system-ui,sans-serif}
 .tip{margin:0;color:var(--mute);font-size:15px}.tip:empty{display:none}
 .tip b{color:var(--ink)}
 @media(prefers-reduced-motion:reduce){#needle{transition:none}.dot.lit,.pn.lit{transform:none}}
@@ -134,6 +143,12 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
   <ul class="tlist" id="tlist"></ul>
   <p class="tip" id="capo"></p>
   <div class="row"><button id="copy" class="ghost">Copier la nouvelle grille</button><span id="copied" aria-live="polite"></span></div>
+  <section class="diag">
+    <h3>Voir les accords transposés</h3>
+    <p class="tip">Touchez les accords à afficher. Doigtés standard en accordage Mi La Ré Sol Si Mi ; touchez un diagramme pour l’écouter.</p>
+    <div class="chips wrap" id="vsel" role="group" aria-label="Accords à afficher"></div>
+    <div class="dgrid" id="dgrid"></div>
+  </section>
   <footer>Grille d'exemple au départ : retirez-la avec ×. Touchez un accord transposé pour le voir sur le manche.</footer>
 </div>
 
@@ -434,6 +449,63 @@ $('strum').addEventListener('click',()=>{
 });
 $('tuning').addEventListener('change',drawBoard);
 
+// VOICING-START — doigtés standard (accordage Mi La Ré Sol Si Mi)
+const STD=[40,45,50,55,59,64];
+// formes ouvertes usuelles : cases (cordes 6→1, x = étouffée) et doigts
+const OPEN={
+ '0|majeur':['x32010','x32010'],'0|maj7':['x32000','x32000'],'0|7':['x32310','x32410'],'0|add9':['x32030','x21030'],
+ '2|majeur':['xx0232','xx0132'],'2|mineur':['xx0231','xx0231'],'2|7':['xx0212','xx0213'],'2|maj7':['xx0222','xx0111'],
+ '2|m7':['xx0211','xx0211'],'2|sus2':['xx0230','xx0130'],'2|sus4':['xx0233','xx0134'],'2|5 (quinte)':['xx023x','xx013x'],
+ '4|majeur':['022100','023100'],'4|mineur':['022000','023000'],'4|7':['020100','020100'],'4|m7':['020000','020000'],
+ '4|maj7':['021100','031200'],'4|sus4':['022200','023400'],'4|5 (quinte)':['022xxx','012xxx'],
+ '5|maj7':['xx3210','xx3210'],
+ '7|majeur':['320003','210003'],'7|7':['320001','320001'],'7|maj7':['320002','320001'],'7|6':['320000','210000'],
+ '9|majeur':['x02220','x01230'],'9|mineur':['x02210','x02310'],'9|7':['x02020','x02030'],'9|m7':['x02010','x02010'],
+ '9|maj7':['x02120','x02130'],'9|sus2':['x02200','x01200'],'9|sus4':['x02230','x01230'],'9|6':['x02222','x01111'],
+ '9|5 (quinte)':['x022xx','x012xx'],
+ '11|7':['x21202','x21304'],
+};
+const X=null;
+// formes mobiles, relatives à la fondamentale (forme de Mi : fondamentale corde 6 ; forme de La : corde 5)
+const MOV={
+ E:{'majeur':[0,2,2,1,0,0],'mineur':[0,2,2,0,0,0],'7':[0,2,0,1,0,0],'maj7':[0,X,1,1,0,X],'m7':[0,2,0,0,0,0],
+    'sus4':[0,2,2,2,0,0],'6':[0,X,-1,1,0,X],'m6':[0,X,-1,0,0,X],'5 (quinte)':[0,2,2,X,X,X],'sus2':[0,2,4,4,0,0],'add9':[0,2,4,1,0,0],'dim':[0,1,2,0,X,X],'aug':[0,X,2,1,1,0]},
+ A:{'majeur':[X,0,2,2,2,0],'mineur':[X,0,2,2,1,0],'7':[X,0,2,0,2,0],'maj7':[X,0,2,1,2,0],'m7':[X,0,2,0,1,0],
+    'sus2':[X,0,2,2,0,0],'sus4':[X,0,2,2,3,0],'6':[X,0,2,2,2,2],'m6':[X,0,2,2,1,2],'add9':[X,0,2,4,2,X],
+    'dim':[X,0,1,2,1,X],'aug':[X,0,-1,-2,-2,X],'5 (quinte)':[X,0,2,2,X,X]},
+};
+function fingersFor(fr){
+ const f=fr.map(()=>0),pl=fr.map((v,i)=>({v,i})).filter(o=>o.v!==null&&o.v>0);
+ if(!pl.length)return f;
+ const lo=Math.min(...pl.map(o=>o.v)),atLo=pl.filter(o=>o.v===lo);
+ let rest=pl,next=1;
+ if(atLo.length>=2&&pl.length>3){atLo.forEach(o=>f[o.i]=1);rest=pl.filter(o=>o.v!==lo);next=2}
+ rest.sort((a,b)=>a.v-b.v||a.i-b.i);
+ let units=rest.map(o=>[o]);
+ while(units.length>5-next){ // trop de notes : un doigt couvre plusieurs cordes à la même case
+  const g={};rest.forEach(o=>(g[o.v]=g[o.v]||[]).push(o));
+  const big=Object.values(g).sort((a,b)=>b.length-a.length)[0];
+  units=[];const seen=new Set();rest.forEach(o=>{if(big.includes(o)){if(!seen.has('b')){seen.add('b');units.push(big)}}else units.push([o])});
+  if(units.length>5-next)break;
+ }
+ // doigt ≈ 1 + écart de case avec l'index ; sinon dans l'ordre
+ let prev=next-1,ok=true;const by=units.map(u=>{const v=Math.max(prev+1,1+u[0].v-lo);prev=v;if(v>4)ok=false;return v});
+ units.forEach((u,k)=>u.forEach(o=>f[o.i]=ok?by[k]:Math.min(4,next+k)));
+ return f;
+}
+function voicing(root,type){
+ const o=OPEN[root+'|'+type];
+ if(o){const fr=[...o[0]].map(c=>c==='x'?X:+c),fi=[...o[1]].map(c=>c==='x'?0:+c);return {fr,fi,open:true}}
+ const cand=[];
+ for(const [form,s] of [['E',0],['A',1]]){const sh=MOV[form][type];if(!sh)continue;
+  let b=((root-STD[s]%12)%12+12)%12;
+  const mn=Math.min(...sh.filter(v=>v!==X));if(b+mn<0)b+=12;
+  const fr=sh.map(v=>v===X?X:b+v);cand.push({fr,form,hi:Math.max(...fr.filter(v=>v!==X))});}
+ if(!cand.length)return null;
+ cand.sort((a,b)=>a.hi-b.hi);const c=cand[0];
+ return {fr:c.fr,fi:fingersFor(c.fr),open:false};
+}
+// VOICING-END
 // ===== Transposition =====
 const tr=store.get('trans',{s:2,list:[{r:0,t:0,on:true},{r:9,t:1,on:true},{r:5,t:0,on:true},{r:7,t:2,on:true}]});
 if(!Array.isArray(tr.list))tr.list=[];tr.list=tr.list.filter(c=>NAMES[c.r]&&TYPES[c.t]);tr.s=Math.max(-11,Math.min(11,tr.s|0));
@@ -471,6 +543,44 @@ $('copy').addEventListener('click',async()=>{
 });
 $('mSharp').addEventListener('click',()=>{tr.flat=false;tsave();drawTrans()});
 $('mFlat').addEventListener('click',()=>{tr.flat=true;tsave();drawTrans()});
+// ----- diagrammes -----
+const ROLEFILL=['var(--ink)','var(--ok)','var(--five)','var(--low)'],ROLETXT=['var(--bg)','#06231e','light-dark(#fff,#0b1240)','#2a0d02'];
+function diagram(r,t){
+ const [tn,iv]=TYPES[t],vo=voicing(r,tn);if(!vo)return '<p class="tip">Pas de doigté connu</p>';
+ const pcs=iv.map(i=>(r+i)%12),fr=vo.fr,fing=fr.filter(v=>v!==X&&v>0);
+ const mx=fing.length?Math.max(...fing):0,base=mx<=5?1:Math.min(...fing);
+ const L=24,T=36,G=18,H=24,xs=i=>L+i*G,yf=f=>T+(f-base)*H+H/2;
+ let s=`<svg class="dg" viewBox="0 0 134 ${T+5*H+6}" role="img" aria-label="Doigté ${fr.map(v=>v===X?'x':v).join(' ')}">`;
+ for(let i=0;i<6;i++)s+=`<line x1="${xs(i)}" y1="${T}" x2="${xs(i)}" y2="${T+5*H}" stroke="var(--mute)" stroke-width="${(2.2-i*.25).toFixed(2)}"/>`;
+ for(let k=0;k<=5;k++)s+=`<line x1="${L}" y1="${T+k*H}" x2="${xs(5)}" y2="${T+k*H}" stroke="var(--mute)" stroke-width="1.4"/>`;
+ if(base===1)s+=`<rect x="${L-1}" y="${T-5}" width="${xs(5)-L+2}" height="6" rx="1" fill="var(--ink)"/>`;
+ else s+=`<text x="${L-8}" y="${T+H/2+5}" font-size="13" font-weight="700" fill="var(--ink)" text-anchor="end">${base}</text>`;
+ fr.forEach((v,i)=>{if(v===X)s+=`<text x="${xs(i)}" y="${T-12}" font-size="14" font-weight="700" fill="var(--mute)" text-anchor="middle">×</text>`;
+  else if(v===0)s+=`<circle cx="${xs(i)}" cy="${T-16}" r="5" fill="none" stroke="var(--ink)" stroke-width="2"/>`});
+ // barré : même doigt sur plusieurs cordes à la même case
+ const groups={};fr.forEach((v,i)=>{if(v!==X&&v>0&&vo.fi[i]){const k=vo.fi[i]+'@'+v;(groups[k]=groups[k]||[]).push(i)}});
+ const inBar=new Set();
+ Object.entries(groups).forEach(([k,g])=>{if(g.length<2)return;const [fg,v]=k.split('@').map(Number),a=Math.min(...g),b=Math.max(...g);
+  for(let i=a;i<=b;i++)if(fr[i]===v)inBar.add(i);
+  s+=`<rect x="${xs(a)-9}" y="${yf(v)-9}" width="${xs(b)-xs(a)+18}" height="18" rx="9" fill="var(--ink)"/><text x="${xs(a)}" y="${yf(v)+4.5}" font-size="12" font-weight="800" fill="var(--bg)" text-anchor="middle">${fg}</text>`});
+ fr.forEach((v,i)=>{if(v===X||v===0||inBar.has(i))return;const m=STD[i]+v,k=Math.min(3,pcs.indexOf(m%12));
+  s+=`<circle cx="${xs(i)}" cy="${yf(v)}" r="9" fill="${ROLEFILL[k]}"/>`;
+  if(vo.fi[i])s+=`<text x="${xs(i)}" y="${yf(v)+4.5}" font-size="12" font-weight="800" fill="${ROLETXT[k]}" text-anchor="middle">${vo.fi[i]}</text>`});
+ return s+'</svg>';
+}
+function drawDiag(){
+ const items=tr.list.map((c,i)=>({i,r:moved(c),t:c.t,v:c.v!==false,n:cname(moved(c),c.t,1)}));
+ $('vsel').innerHTML=items.map(o=>`<button data-i="${o.i}" aria-pressed="${o.v}">${o.n}</button>`).join('')||'<span class="tip">Ajoutez des accords à la grille.</span>';
+ const seen=new Set(),show=items.filter(o=>o.v&&!seen.has(o.r+'|'+o.t)&&seen.add(o.r+'|'+o.t));
+ $('dgrid').innerHTML=show.map(o=>{const vo=voicing(o.r,TYPES[o.t][0]);
+  return `<button class="dcard" data-r="${o.r}" data-t="${o.t}" aria-label="${o.n} : écouter">${o.n}${diagram(o.r,o.t)}<small>${vo?vo.fr.map(v=>v===X?'x':v).join(' '):''}</small></button>`}).join('');
+}
+$('vsel').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const c=tr.list[+b.dataset.i];c.v=c.v===false;tsave();drawDiag()});
+$('dgrid').addEventListener('click',e=>{const b=e.target.closest('.dcard');if(!b)return;
+ const vo=voicing(+b.dataset.r,TYPES[+b.dataset.t][0]);if(!vo)return;
+ vo.fr.forEach((v,i)=>{if(v!==X)setTimeout(()=>play(freq(STD[i]+v)),i*45)});
+ b.classList.add('lit');setTimeout(()=>b.classList.remove('lit'),700)});
+const _dt=drawTrans;drawTrans=function(){_dt();drawDiag()};
 drawTrans();
 
 function view(){
