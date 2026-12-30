@@ -79,6 +79,12 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
 .f0 .c,.c.f0{border-bottom:6px solid var(--ink)}
 .c .dot{position:relative;width:30px;height:30px;border:0;padding:0;min-height:0;box-shadow:0 1px 0 #0003;cursor:pointer;transition:opacity .2s}
 .c.out .dot{opacity:.18}
+.dot.lit{opacity:1!important;transform:scale(1.35);box-shadow:0 0 0 3px var(--bg),0 0 0 6px var(--ink);z-index:2}
+.c .dot{transition:opacity .2s,transform .15s}
+.played{display:flex;gap:6px;flex-wrap:wrap;min-height:0}.played:empty{display:none}
+.pn{border-radius:14px;padding:4px 10px;font-weight:700;font-size:14px;opacity:.45;transition:opacity .15s,transform .15s}
+.pn sub{font-size:.7em;font-weight:600}
+.pn.lit{opacity:1;transform:scale(1.12)}
 .c.f0 .dot{box-shadow:none;outline:2px solid currentColor;outline-offset:-2px}
 .adder{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto;gap:8px}
 .adder button{background:var(--ink);color:var(--bg);font-weight:600;padding:0 16px}
@@ -97,7 +103,7 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
 .x{background:transparent;color:var(--mute);font-size:22px}
 .tip{margin:0;color:var(--mute);font-size:15px}.tip:empty{display:none}
 .tip b{color:var(--ink)}
-@media(prefers-reduced-motion:reduce){#needle{transition:none}}
+@media(prefers-reduced-motion:reduce){#needle{transition:none}.dot.lit,.pn.lit{transform:none}}
 </style>
 </head>
 <body>
@@ -138,6 +144,7 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
     <h2 id="cName">Do majeur</h2>
     <button id="strum" class="ghost">▶ Écouter</button>
   </div>
+  <div class="played" id="played" aria-live="polite"></div>
   <div class="tones" id="tones"></div>
   <div class="row">
     <div class="seg" role="group" aria-label="Afficher">
@@ -389,7 +396,7 @@ function drawBoard(){
   h+=`<div class="n${MARK.includes(f)?' mk':''}">${f||''}</div>`;
   s.forEach((m,si)=>{
    const midi=m+f,k=pcs.indexOf(midi%12),out=f<wa||f>wb;
-   const dot=k<0?'':`<button class="dot r${rk(k)}" data-m="${midi}" aria-label="Corde ${6-si}, ${f?'case '+f:'à vide'}, ${NAMES[midi%12]} (${ROLE[rk(k)]})">${cs.deg?dg[k]:NAMES[midi%12]}</button>`;
+   const dot=k<0?'':`<button class="dot r${rk(k)}" data-m="${midi}" data-s="${si}" data-f="${f}" aria-label="Corde ${6-si}, ${f?'case '+f:'à vide'}, ${NAMES[midi%12]} (${ROLE[rk(k)]})">${cs.deg?dg[k]:NAMES[midi%12]}</button>`;
    h+=`<div class="c${f?'':' f0'}${out&&k>=0?' out':''}" style="--w:${(3.2-si*.4).toFixed(1)}px">${dot}</div>`;
   });
  }
@@ -403,7 +410,28 @@ $('wins').addEventListener('click',e=>pick(e,'w'));
 $('mNotes').addEventListener('click',()=>{cs.deg=false;save();drawChips();drawBoard()});
 $('mDeg').addEventListener('click',()=>{cs.deg=true;save();drawChips();drawBoard()});
 $('board').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b)play(freq(+b.dataset.m))});
-$('strum').addEventListener('click',()=>{const base=(cs.r<4?52:40)+cs.r;[...TYPES[cs.t][1],12].forEach((i,j)=>setTimeout(()=>play(freq(base+i)),j*110))});
+// Écouter : joue les notes de l'accord de la plus grave à la plus aiguë et les allume sur le manche
+let strumT=[];
+function findPos(midi){
+ const s=TUNINGS[tIdx][1],[,wa,wb]=WINS[cs.w],c=[];
+ s.forEach((m,si)=>{const f=midi-m;if(f>=0&&f<=FRETS)c.push({si,f,w:f>=wa&&f<=wb})});
+ c.sort((a,b)=>(b.w-a.w)||(a.f-b.f));return c[0];
+}
+$('strum').addEventListener('click',()=>{
+ strumT.forEach(clearTimeout);strumT=[];
+ const [,iv,dg]=TYPES[cs.t],s=TUNINGS[tIdx][1];
+ let base=cs.r;while(base<s[0])base+=12;               // fondamentale la plus grave jouable
+ const notes=[...iv.map((i,k)=>({m:base+i,k})),{m:base+12,k:0}].sort((a,b)=>a.m-b.m);
+ $('played').innerHTML=notes.map((n,j)=>`<span class="pn r${rk(n.k)}" id="pn${j}">${NAMES[n.m%12]}<sub>${oct(n.m)}</sub></span>`).join('');
+ notes.forEach((n,j)=>strumT.push(setTimeout(()=>{
+  play(freq(n.m));
+  document.querySelectorAll('.dot.lit,.pn.lit').forEach(e=>e.classList.remove('lit'));
+  $('pn'+j)?.classList.add('lit');
+  const p=findPos(n.m),dot=p&&$('board').querySelector(`[data-s="${p.si}"][data-f="${p.f}"]`);
+  if(dot){dot.classList.add('lit');if(j===0)dot.scrollIntoView({block:'nearest',behavior:'smooth'})}
+ },j*450)));
+ strumT.push(setTimeout(()=>document.querySelectorAll('.dot.lit,.pn.lit').forEach(e=>e.classList.remove('lit')),notes.length*450+600));
+});
 $('tuning').addEventListener('change',drawBoard);
 
 // ===== Transposition =====
