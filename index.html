@@ -240,17 +240,54 @@ function drawStrings(cur=-1){
 function setA(v){A4=Math.max(415,Math.min(466,v));store.set('a4',A4);$('aVal').textContent=A4+' Hz';drawStrings()}
 setA(A4);
 
-// reference tone
-function play(f){
+// ===== Son de guitare acoustique =====
+// Corde pincée (Karplus-Strong étendu) : bruit filtré (médiator), position de pincement,
+// filtre de perte réglable par corde, retard fractionnaire (passe-tout) pour une justesse exacte.
+function ksSamples(f,sr,dur,bright=0.5){
+ const L=Math.floor(sr*dur),h=new Float32Array(L),P=sr/f;
+ const S=Math.max(0.12,Math.min(0.5,0.5-0.16*Math.log2(f/82))); // perte des aigus (graves plus mates)
+ let N=Math.floor(P-S-0.2);const dfr=P-S-N,a=(1-dfr)/(1+dfr);
+ const T60=Math.max(1.5,Math.min(7,6-1.6*Math.log2(f/82)));
+ const g=Math.pow(0.001,1/(f*T60));
+ // corde tirée par le médiator : triangle avec la pointe au point de pincement, + un peu de bruit (grain)
+ const ex=new Float32Array(N+1),pk=Math.max(2,Math.round(N*0.16));let lp=0;
+ for(let i=0;i<=N;i++){const tri=i<=pk?i/pk:(N-i)/(N-pk);lp+=bright*((Math.random()*2-1)-lp);ex[i]=tri*0.85+lp*0.25}
+ let mean=0;for(let i=0;i<=N;i++)mean+=ex[i];mean/=N+1;for(let i=0;i<=N;i++)ex[i]-=mean;
+ // médiator : adoucit un peu l'attaque
+ for(let i=1;i<=N;i++)ex[i]=ex[i]*0.7+ex[i-1]*0.3;
+ let apx=0,apy=0;
+ for(let n=0;n<L;n++){let v=n<=N?ex[n]:0;
+  if(n>N){const lo=(1-S)*h[n-N]+S*h[n-N-1],ap=a*lo+apx-a*apy;apx=lo;apy=ap;v+=g*ap}
+  h[n]=v}
+ let m=0,dc=0;for(let n=0;n<L;n++){dc+=0.002*(h[n]-dc);h[n]-=dc;if(Math.abs(h[n])>m)m=Math.abs(h[n])}
+ for(let n=0;n<L;n++)h[n]/=m||1;
+ return h;
+}
+let bus=null;const kcache=new Map();
+function audio(){
+ ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();
+ if(!bus){ // caisse de résonance (modes graves du bois et de l'air) + petite pièce
+  const eq=(type,f,q,g)=>{const b=ctx.createBiquadFilter();b.type=type;b.frequency.value=f;b.Q.value=q;b.gain.value=g;return b};
+  const b1=eq('peaking',100,1.4,5),b2=eq('peaking',205,1.6,3.5),b3=eq('peaking',2800,1,-2.5),lp=eq('lowpass',7000,0.7,0);
+  const out=ctx.createGain();out.gain.value=0.55;
+  const room=ctx.createConvolver(),len=Math.floor(ctx.sampleRate*0.7),ir=ctx.createBuffer(2,len,ctx.sampleRate);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.exp(-6*i/len)*(i<ctx.sampleRate*0.012?0:1)}
+  room.buffer=ir;const wet=ctx.createGain();wet.gain.value=0.12;
+  b1.connect(b2).connect(b3).connect(lp).connect(out);lp.connect(room).connect(wet).connect(out);out.connect(ctx.destination);
+  bus=b1;
+ }
+ return ctx;
+}
+function play(f,at=0,vol=1){
  try{
-  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
-  ctx.resume();
-  const t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain();
-  const h=[0,1,.55,.35,.22,.14,.08];
-  o.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(h.length),new Float32Array(h)));
-  o.frequency.value=f;
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.35,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+2.6);
-  o.connect(g).connect(ctx.destination);o.start(t);o.stop(t+2.7);
+  const c=audio(),key=f.toFixed(3);
+  let b=kcache.get(key);
+  if(!b){const dur=f<150?4.5:f<300?3.5:2.5,x=ksSamples(f,c.sampleRate,dur,0.5);
+   b=c.createBuffer(1,x.length,c.sampleRate);b.getChannelData(0).set(x);
+   const fade=Math.floor(c.sampleRate*0.05),d=b.getChannelData(0);for(let i=0;i<fade;i++)d[d.length-1-i]*=i/fade;
+   if(kcache.size>80)kcache.delete(kcache.keys().next().value);kcache.set(key,b)}
+  const s=c.createBufferSource(),g=c.createGain();s.buffer=b;g.gain.value=0.5*vol;
+  s.connect(g).connect(bus);s.start(c.currentTime+at);
  }catch(e){}
 }
 
@@ -426,27 +463,35 @@ $('wins').addEventListener('click',e=>pick(e,'w'));
 $('mNotes').addEventListener('click',()=>{cs.deg=false;save();drawChips();drawBoard()});
 $('mDeg').addEventListener('click',()=>{cs.deg=true;save();drawChips();drawBoard()});
 $('board').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b)play(freq(+b.dataset.m))});
-// Écouter : joue les notes de l'accord de la plus grave à la plus aiguë et les allume sur le manche
+// Écouter : joue l'accord tel qu'on le gratte (doigté standard), de la corde de la fondamentale au Mi aigu,
+// note par note en l'allumant sur le manche, puis gratté d'un coup
 let strumT=[];
-function findPos(midi){
- const s=TUNINGS[tIdx][1],[,wa,wb]=WINS[cs.w],c=[];
- s.forEach((m,si)=>{const f=midi-m;if(f>=0&&f<=FRETS)c.push({si,f,w:f>=wa&&f<=wb})});
- c.sort((a,b)=>(b.w-a.w)||(a.f-b.f));return c[0];
+function strumNotes(){
+ const s=TUNINGS[tIdx][1],[tn,iv]=TYPES[cs.t];
+ if(s.join()===STD.join()){const vo=voicing(cs.r,tn);
+  if(vo)return vo.fr.map((v,si)=>v===X?null:{si,f:v,m:STD[si]+v}).filter(Boolean)}
+ // autre accordage : fondamentale la plus grave puis une note de l'accord par corde jusqu'au Mi aigu
+ const pcs=iv.map(i=>(cs.r+i)%12),out=[];
+ let start=-1;s.forEach((m,i)=>{const f=((cs.r-m)%12+12)%12;if(start<0&&f<=4)start=i});
+ if(start<0)start=0;
+ for(let i=start;i<6;i++){let f=i===start?((cs.r-s[i])%12+12)%12:null;
+  if(f===null)for(let k=0;k<=4;k++)if(pcs.includes((s[i]+k)%12)){f=k;break}
+  if(f!==null)out.push({si:i,f,m:s[i]+f})}
+ return out;
 }
 $('strum').addEventListener('click',()=>{
  strumT.forEach(clearTimeout);strumT=[];
- const [,iv,dg]=TYPES[cs.t],s=TUNINGS[tIdx][1];
- let base=cs.r;while(base<s[0])base+=12;               // fondamentale la plus grave jouable
- const notes=[...iv.map((i,k)=>({m:base+i,k})),{m:base+12,k:0}].sort((a,b)=>a.m-b.m);
- $('played').innerHTML=notes.map((n,j)=>`<span class="pn r${rk(n.k)}" id="pn${j}">${NAMES[n.m%12]}<sub>${oct(n.m)}</sub></span>`).join('');
+ const notes=strumNotes(),pcs=TYPES[cs.t][1].map(i=>(cs.r+i)%12),step=380;
+ const clear=()=>document.querySelectorAll('.dot.lit,.pn.lit').forEach(e=>e.classList.remove('lit'));
+ const dotOf=n=>$('board').querySelector(`[data-s="${n.si}"][data-f="${n.f}"]`);
+ $('played').innerHTML=notes.map((n,j)=>`<span class="pn r${rk(pcs.indexOf(n.m%12))}" id="pn${j}">${NAMES[n.m%12]}<sub>${oct(n.m)}</sub></span>`).join('');
  notes.forEach((n,j)=>strumT.push(setTimeout(()=>{
-  play(freq(n.m));
-  document.querySelectorAll('.dot.lit,.pn.lit').forEach(e=>e.classList.remove('lit'));
-  $('pn'+j)?.classList.add('lit');
-  const p=findPos(n.m),dot=p&&$('board').querySelector(`[data-s="${p.si}"][data-f="${p.f}"]`);
-  if(dot){dot.classList.add('lit');if(j===0)dot.scrollIntoView({block:'nearest',behavior:'smooth'})}
- },j*450)));
- strumT.push(setTimeout(()=>document.querySelectorAll('.dot.lit,.pn.lit').forEach(e=>e.classList.remove('lit')),notes.length*450+600));
+  play(freq(n.m));clear();$('pn'+j)?.classList.add('lit');
+  const d=dotOf(n);if(d){d.classList.add('lit');if(j===0)d.scrollIntoView({block:'nearest',behavior:'smooth'})}
+ },j*step)));
+ const t2=notes.length*step+400; // puis l'accord gratté
+ strumT.push(setTimeout(()=>{clear();notes.forEach((n,j)=>{play(freq(n.m),j*0.035,0.8);dotOf(n)?.classList.add('lit');$('pn'+j)?.classList.add('lit')})},t2));
+ strumT.push(setTimeout(clear,t2+1800));
 });
 $('tuning').addEventListener('change',drawBoard);
 
@@ -585,7 +630,7 @@ function drawDiag(){
 $('vsel').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const c=tr.list[+b.dataset.i];c.v=c.v===false;tsave();drawDiag()});
 $('dgrid').addEventListener('click',e=>{const b=e.target.closest('.dcard');if(!b)return;
  const vo=voicing(+b.dataset.r,TYPES[+b.dataset.t][0]);if(!vo)return;
- vo.fr.forEach((v,i)=>{if(v!==X)setTimeout(()=>play(freq(STD[i]+v)),i*45)});
+ let j=0;vo.fr.forEach((v,i)=>{if(v!==X)play(freq(STD[i]+v),0.035*j++,0.8)});
  b.classList.add('lit');setTimeout(()=>b.classList.remove('lit'),700)});
 const _dt=drawTrans;drawTrans=function(){_dt();drawDiag()};
 drawTrans();
