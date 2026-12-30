@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Accordeur de guitare</title>
-<meta name="claude:search" content="Accordeur de guitare acoustique pour téléphone : il écoute la corde au micro et montre avec une aiguille si la note est trop basse, trop haute ou juste. Un onglet Accords affiche sur un manche vertical toutes les notes d'un accord choisi, en couleur selon leur rôle, et un onglet Transposer décale une grille d'accords cochés d'un nombre de demi-tons, puis montre les diagrammes de doigtés standard des accords obtenus. Fond palissandre sombre, aiguille et cordes façon incrustation de nacre ; comme un tuner chromatique ou une pédale d'accordage.">
+<meta name="claude:search" content="Accordeur de guitare acoustique pour téléphone : il écoute la corde au micro et montre avec une aiguille si la note est trop basse, trop haute ou juste. Un onglet Accords affiche sur un manche vertical toutes les notes d'un accord choisi, en couleur selon leur rôle, et un onglet Transposer décale une grille d'accords cochés d'un nombre de demi-tons, puis montre les diagrammes de doigtés standard des accords obtenus. On peut enregistrer le son de sa propre guitare pour que l'appli joue les notes avec. Fond palissandre sombre, aiguille et cordes façon incrustation de nacre ; comme un tuner chromatique ou une pédale d'accordage.">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1f1310">
 <link rel="icon" href="icon-192.png">
@@ -101,6 +101,14 @@ h2{font-size:clamp(32px,9vw,44px);line-height:1.05;margin:0;font-weight:800}
 .to{background:var(--ink);color:var(--bg);font-weight:800;font-size:17px;padding:6px 10px;text-align:start}
 .tlist li.skip .to{background:transparent;color:var(--mute);font-weight:600;font-size:15px}
 .x{background:transparent;color:var(--mute);font-size:22px}
+.mine{display:flex;flex-direction:column;gap:10px;border-top:2px solid var(--line);padding-top:16px}
+.recs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rec{background:var(--panel);padding:8px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:700;font-size:15px;border:2px solid transparent}
+.rec b{font-size:19px;line-height:1.1}.rec span{font-size:13px;font-weight:600}
+.rec small{font-weight:600;font-size:13px;color:var(--mute)}
+.rec.ok{border-color:var(--ok)}.rec.ok small{color:var(--ok)}
+.rec.busy{background:var(--ink);color:var(--bg)}.rec.busy small{color:var(--bg)}
+.rec.opt{grid-column:span 3;flex-direction:row;flex-wrap:wrap;justify-content:center;column-gap:10px}
 .diag{display:flex;flex-direction:column;gap:12px;border-top:2px solid var(--line);padding-top:16px}
 h3{font-size:22px;line-height:1.1;margin:0;font-weight:800}
 .chips.wrap{flex-wrap:wrap}
@@ -198,6 +206,13 @@ h3{font-size:22px;line-height:1.1;margin:0;font-weight:800}
   </div>
 </div>
 
+<section class="mine">
+  <h3>Le son de ma guitare</h3>
+  <p class="tip">Enregistrez une fois chaque corde à vide : l’appli rejouera ensuite toutes les notes avec le son de votre guitare (accords, diagrammes, notes de référence). Inutile qu’elle soit parfaitement accordée, la justesse est corrigée.</p>
+  <div class="recs" id="recs"></div>
+  <p class="tip" id="recMsg" aria-live="polite"></p>
+  <div class="row"><label class="tog"><input type="checkbox" id="useMine"> Jouer avec le son de ma guitare</label><button class="link" id="recDel">Tout effacer</button></div>
+</section>
 <footer>Touchez une corde pour entendre sa note et la verrouiller. Corde 6 (grave) à gauche, corde 1 (aiguë) à droite. Juste = à ±5 cents.</footer>
 </div>
 </main>
@@ -278,9 +293,23 @@ function audio(){
  }
  return ctx;
 }
-function play(f,at=0,vol=1){
+// échantillons enregistrés de la guitare de l'utilisateur : 0..5 = cordes 6..1 à vide, 6 = Mi aigu case 12
+const mine=[];let mineOn=store.get('mine',false);
+function mineFor(f,si){
+ const have=mine.filter(Boolean);if(!have.length)return null;
+ if(si!=null&&mine[si]&&f>=mine[si].f*0.97&&f<=mine[si].f*2**(7/12)){
+  if(si===5&&mine[6]&&f>mine[5].f*2**(4/12))return mine[6];return mine[si]}
+ let best=null;for(const s of have)if(s.f<=f*1.03&&(!best||s.f>best.f))best=s; // transposer vers l'aigu de préférence
+ return best||have.reduce((a,b)=>a.f<b.f?a:b);
+}
+function play(f,at=0,vol=1,si=null){
  try{
-  const c=audio(),key=f.toFixed(3);
+  const c=audio(),sm=mineOn&&mineFor(f,si);
+  if(sm){
+   if(!sm.buf){sm.buf=c.createBuffer(1,sm.data.length,sm.sr);sm.buf.getChannelData(0).set(sm.data)}
+   const s=c.createBufferSource(),g=c.createGain();s.buffer=sm.buf;s.playbackRate.value=f/sm.f;g.gain.value=0.8*vol;
+   s.connect(g).connect(c.destination);s.start(c.currentTime+at);return}
+  const key=f.toFixed(3);
   let b=kcache.get(key);
   if(!b){const dur=f<150?4.5:f<300?3.5:2.5,x=ksSamples(f,c.sampleRate,dur,0.5);
    b=c.createBuffer(1,x.length,c.sampleRate);b.getChannelData(0).set(x);
@@ -294,7 +323,7 @@ function play(f,at=0,vol=1){
 $('strings').addEventListener('click',e=>{
  const b=e.target.closest('.str');if(!b)return;
  const i=+b.dataset.i,m=TUNINGS[tIdx][1][i];
- play(freq(m));
+ play(freq(m),0,1,i);
  lock=i;
  $('auto').checked=false;
  tracker.reset();drawStrings(i);
@@ -462,7 +491,7 @@ $('types').addEventListener('click',e=>pick(e,'t'));
 $('wins').addEventListener('click',e=>pick(e,'w'));
 $('mNotes').addEventListener('click',()=>{cs.deg=false;save();drawChips();drawBoard()});
 $('mDeg').addEventListener('click',()=>{cs.deg=true;save();drawChips();drawBoard()});
-$('board').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b)play(freq(+b.dataset.m))});
+$('board').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b)play(freq(+b.dataset.m),0,1,+b.dataset.s)});
 // Écouter : joue l'accord tel qu'on le gratte (doigté standard), de la corde de la fondamentale au Mi aigu,
 // note par note en l'allumant sur le manche, puis gratté d'un coup
 let strumT=[];
@@ -486,11 +515,11 @@ $('strum').addEventListener('click',()=>{
  const dotOf=n=>$('board').querySelector(`[data-s="${n.si}"][data-f="${n.f}"]`);
  $('played').innerHTML=notes.map((n,j)=>`<span class="pn r${rk(pcs.indexOf(n.m%12))}" id="pn${j}">${NAMES[n.m%12]}<sub>${oct(n.m)}</sub></span>`).join('');
  notes.forEach((n,j)=>strumT.push(setTimeout(()=>{
-  play(freq(n.m));clear();$('pn'+j)?.classList.add('lit');
+  play(freq(n.m),0,1,n.si);clear();$('pn'+j)?.classList.add('lit');
   const d=dotOf(n);if(d){d.classList.add('lit');if(j===0)d.scrollIntoView({block:'nearest',behavior:'smooth'})}
  },j*step)));
  const t2=notes.length*step+400; // puis l'accord gratté
- strumT.push(setTimeout(()=>{clear();notes.forEach((n,j)=>{play(freq(n.m),j*0.035,0.8);dotOf(n)?.classList.add('lit');$('pn'+j)?.classList.add('lit')})},t2));
+ strumT.push(setTimeout(()=>{clear();notes.forEach((n,j)=>{play(freq(n.m),j*0.035,0.8,n.si);dotOf(n)?.classList.add('lit');$('pn'+j)?.classList.add('lit')})},t2));
  strumT.push(setTimeout(clear,t2+1800));
 });
 $('tuning').addEventListener('change',drawBoard);
@@ -630,7 +659,7 @@ function drawDiag(){
 $('vsel').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const c=tr.list[+b.dataset.i];c.v=c.v===false;tsave();drawDiag()});
 $('dgrid').addEventListener('click',e=>{const b=e.target.closest('.dcard');if(!b)return;
  const vo=voicing(+b.dataset.r,TYPES[+b.dataset.t][0]);if(!vo)return;
- let j=0;vo.fr.forEach((v,i)=>{if(v!==X)play(freq(STD[i]+v),0.035*j++,0.8)});
+ let j=0;vo.fr.forEach((v,i)=>{if(v!==X)play(freq(STD[i]+v),0.035*j++,0.8,i)});
  b.classList.add('lit');setTimeout(()=>b.classList.remove('lit'),700)});
 const _dt=drawTrans;drawTrans=function(){_dt();drawDiag()};
 drawTrans();
@@ -644,6 +673,69 @@ function view(){
 }
 document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b){location.hash=b.dataset.v;view()}});
 addEventListener('hashchange',view);
+// ===== Enregistrer le son de ma guitare =====
+const idb=(()=>{let p;const open=()=>p??=new Promise((res,rej)=>{const r=indexedDB.open('guitare',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('samples');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+ const tx=(mode,fn)=>open().then(db=>new Promise((res,rej)=>{const t=db.transaction('samples',mode),r=fn(t.objectStore('samples'));
+  t.oncomplete=()=>res(r?.result);t.onerror=()=>rej(t.error)}));
+ return {all:()=>tx('readonly',s=>s.getAll()),set:(k,v)=>tx('readwrite',s=>s.put(v,k)),clear:()=>tx('readwrite',s=>s.clear())}})();
+const RECS=()=>{const s=TUNINGS[tIdx][1];return [...s.map((m,i)=>({i,m,l:`Corde ${6-i}`})),{i:6,m:s[5]+12,l:'Mi aigu case 12',opt:1}]};
+let recBusy=false;
+function drawRecs(){
+ $('recs').innerHTML=RECS().map(r=>{const s=mine[r.i];
+  return `<button class="rec${s?' ok':''}${r.opt?' opt':''}" data-i="${r.i}" aria-label="Enregistrer ${r.l}"><b>${label(r.m)}</b><span>${r.opt?r.l.replace('Mi aigu ','')+' (facultatif)':r.l}</span><small>${s?'✓ '+s.f.toFixed(1)+' Hz':'à enregistrer'}</small></button>`}).join('');
+ $('useMine').checked=mineOn;$('useMine').disabled=!mine.some(Boolean);
+}
+function analyseRec(x,sr,expF){
+ const hop=Math.floor(sr*0.01),fr=[];
+ for(let s=0;s+hop<=x.length;s+=hop){let e=0;for(let i=s;i<s+hop;i++)e+=x[i]*x[i];fr.push(Math.sqrt(e/hop))}
+ const noise=[...fr.slice(0,15)].sort((a,b)=>a-b)[7]||0;
+ const on=fr.findIndex(v=>v>Math.max(0.01,noise*6));
+ if(on<0)return {err:"Je n’ai rien entendu. Rapprochez le téléphone de la guitare et pincez plus fort."};
+ const st=Math.max(0,(on-1)*hop),len=Math.min(x.length-st,Math.floor(sr*3.5));
+ if(len<sr*0.8)return {err:"La note a été pincée trop tard : touchez le bouton puis pincez tout de suite."};
+ const fs=[];for(let t=0.15;t<0.9;t+=0.05){const a=st+Math.floor(t*sr);if(a+4096>st+len)break;const r=detect(x.subarray(a,a+4096),sr);if(r)fs.push(r.f)}
+ if(fs.length<3)return {err:"Le son n’est pas assez net. Recommencez dans un endroit calme."};
+ fs.sort((a,b)=>a-b);let f=fs[fs.length>>1];
+ for(const k of[2,3,4]){if(Math.abs(centsOf(f*k,expF))<150){f*=k;break}if(Math.abs(centsOf(f/k,expF))<150){f/=k;break}}
+ const c=centsOf(f,expF);
+ if(Math.abs(c)>150)return {err:`J’entends plutôt un ${NAMES[Math.round(69+12*Math.log2(f/A4))%12]} (${f.toFixed(1)} Hz). Vérifiez la corde et recommencez.`};
+ const d=x.slice(st,st+len);let m=0;for(const v of d)m=Math.max(m,Math.abs(v));
+ const fi=Math.floor(sr*0.002),fo=Math.floor(sr*0.08);
+ for(let i=0;i<d.length;i++){d[i]=d[i]/(m||1)*0.9;if(i<fi)d[i]*=i/fi;if(i>d.length-fo)d[i]*=(d.length-i)/fo}
+ return {f,sr,data:d,c};
+}
+async function record(r){
+ if(recBusy)return;
+ if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){$('recMsg').textContent="L’enregistrement n’est pas possible ici : ouvrez l’appli installée sur le téléphone.";return}
+ recBusy=true;const btn=$('recs').querySelector(`[data-i="${r.i}"]`);btn?.classList.add('busy');
+ let st=null;
+ try{
+  const c=audio();
+  st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const mr=new MediaRecorder(st),chunks=[];mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  const done=new Promise(res=>mr.onstop=res);mr.start();
+  $('recMsg').textContent=`Pincez maintenant la ${r.l.toLowerCase()} (${label(r.m)})${r.opt?' en case 12':' à vide'} et laissez sonner…`;
+  for(let s=4;s>0;s--){if(btn)btn.querySelector('small').textContent=`écoute… ${s}`;await new Promise(z=>setTimeout(z,1000))}
+  mr.stop();await done;
+  const ab=await c.decodeAudioData(await new Blob(chunks).arrayBuffer());
+  const res=analyseRec(ab.getChannelData(0),ab.sampleRate,freq(r.m));
+  if(res.err){$('recMsg').textContent=res.err}
+  else{const v={i:r.i,f:res.f,sr:res.sr,data:res.data};mine[r.i]=v;await idb.set(r.i,{i:v.i,f:v.f,sr:v.sr,data:v.data}).catch(()=>{});
+   if(!mineOn){mineOn=true;store.set('mine',true)}
+   const c2=Math.round(res.c);
+   $('recMsg').textContent=`${r.l} enregistrée (${res.f.toFixed(1)} Hz${Math.abs(c2)>3?`, ${c2>0?'+':'−'}${Math.abs(c2)} c, corrigé automatiquement`:''}). Touchez-la dans « Cordes » pour l’écouter.`;
+   play(freq(r.m),0,1,r.i<6?r.i:5)}
+ }catch(e){$('recMsg').textContent="Micro indisponible ou refusé : autorisez le micro pour l’appli et recommencez."}
+ finally{st?.getTracks().forEach(t=>t.stop());recBusy=false;drawRecs()}
+}
+$('recs').addEventListener('click',e=>{const b=e.target.closest('.rec');if(b)record(RECS()[+b.dataset.i])});
+$('useMine').addEventListener('change',e=>{mineOn=e.target.checked;store.set('mine',mineOn)});
+$('recDel').addEventListener('click',async()=>{mine.length=0;await idb.clear().catch(()=>{});mineOn=false;store.set('mine',false);$('recMsg').textContent='Enregistrements effacés : retour au son de synthèse.';drawRecs()});
+$('tuning').addEventListener('change',drawRecs);
+drawRecs();
+try{idb.all().then(list=>{(list||[]).forEach(s=>{if(s&&s.data)mine[s.i]={i:s.i,f:s.f,sr:s.sr,data:s.data}});drawRecs()}).catch(()=>{})}catch(e){}
+
 drawChips();drawBoard();view();
 }
 // appli installable (hors app Claude)
