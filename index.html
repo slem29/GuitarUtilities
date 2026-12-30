@@ -281,7 +281,7 @@ function detect(x,sr){
  if(tau<0)return null;
  // erreur d'octave vers l'aigu : la vraie période est un multiple nettement plus « périodique »
  for(const k of[2,3]){const c=Math.round(k*tau);if(c+3>maxT)break;let m=c-3;for(let t=c-2;t<=c+3;t++)if(cm[t]<cm[m])m=t;
-  if(cm[m]<cm[tau]*0.6&&cm[m]<0.12){tau=m;break}}
+  if(cm[tau]>0.1&&cm[m]<cm[tau]*0.6&&cm[m]<0.12){tau=m;break}}
  const a=cm[tau-1],b=cm[tau],c=cm[tau+1],den=a+c-2*b;
  const tt=den?tau+(a-c)/(2*den):tau;
  return {f:sr/tt,q:b};
@@ -299,8 +299,9 @@ function makeTracker(){
   const r=detect(x,sr);if(!r||r.f>1100)return null;
   let f=r.f;
   if(hist.length){
-   const c=centsOf(f,med());
-   for(const k of[1200,-1200,1902,-1902])if(Math.abs(c-k)<60){f*=2**(-k/1200);break} // replie octave / quinte+octave
+   const m0=med();
+   // lecture à 1/2, 1/3, 1/4 (ou 2, 3, 4 fois) de la note en cours : résonance d'une autre corde ou harmonique
+   for(const k of[2,3,4]){if(Math.abs(centsOf(f*k,m0))<40){f*=k;break}if(Math.abs(centsOf(f/k,m0))<40){f/=k;break}}
    if(Math.abs(centsOf(f,med()))>100){reset()}                                           // vraie nouvelle note
   }
   hist.push(f);if(hist.length>7)hist.shift();
@@ -549,20 +550,26 @@ function diagram(r,t){
  const [tn,iv]=TYPES[t],vo=voicing(r,tn);if(!vo)return '<p class="tip">Pas de doigté connu</p>';
  const pcs=iv.map(i=>(r+i)%12),fr=vo.fr,fing=fr.filter(v=>v!==X&&v>0);
  const mx=fing.length?Math.max(...fing):0,base=mx<=5?1:Math.min(...fing);
- const L=24,T=36,G=18,H=24,xs=i=>L+i*G,yf=f=>T+(f-base)*H+H/2;
- let s=`<svg class="dg" viewBox="0 0 134 ${T+5*H+6}" role="img" aria-label="Doigté ${fr.map(v=>v===X?'x':v).join(' ')}">`;
+ const L=34,T=36,G=18,H=24,xs=i=>L+i*G,yf=f=>T+(f-base)*H+H/2;
+ let s=`<svg class="dg" viewBox="0 0 144 ${T+5*H+6}" role="img" aria-label="Doigté ${fr.map(v=>v===X?'x':v).join(' ')}">`;
  for(let i=0;i<6;i++)s+=`<line x1="${xs(i)}" y1="${T}" x2="${xs(i)}" y2="${T+5*H}" stroke="var(--mute)" stroke-width="${(2.2-i*.25).toFixed(2)}"/>`;
  for(let k=0;k<=5;k++)s+=`<line x1="${L}" y1="${T+k*H}" x2="${xs(5)}" y2="${T+k*H}" stroke="var(--mute)" stroke-width="1.4"/>`;
  if(base===1)s+=`<rect x="${L-1}" y="${T-5}" width="${xs(5)-L+2}" height="6" rx="1" fill="var(--ink)"/>`;
- else s+=`<text x="${L-8}" y="${T+H/2+5}" font-size="13" font-weight="700" fill="var(--ink)" text-anchor="end">${base}</text>`;
  fr.forEach((v,i)=>{if(v===X)s+=`<text x="${xs(i)}" y="${T-12}" font-size="14" font-weight="700" fill="var(--mute)" text-anchor="middle">×</text>`;
   else if(v===0)s+=`<circle cx="${xs(i)}" cy="${T-16}" r="5" fill="none" stroke="var(--ink)" stroke-width="2"/>`});
  // barré : même doigt sur plusieurs cordes à la même case
  const groups={};fr.forEach((v,i)=>{if(v!==X&&v>0&&vo.fi[i]){const k=vo.fi[i]+'@'+v;(groups[k]=groups[k]||[]).push(i)}});
- const inBar=new Set();
+ const inBar=new Set();let barF=null;
  Object.entries(groups).forEach(([k,g])=>{if(g.length<2)return;const [fg,v]=k.split('@').map(Number),a=Math.min(...g),b=Math.max(...g);
-  for(let i=a;i<=b;i++)if(fr[i]===v)inBar.add(i);
-  s+=`<rect x="${xs(a)-9}" y="${yf(v)-9}" width="${xs(b)-xs(a)+18}" height="18" rx="9" fill="var(--ink)"/><text x="${xs(a)}" y="${yf(v)+4.5}" font-size="12" font-weight="800" fill="var(--bg)" text-anchor="middle">${fg}</text>`});
+  if(barF===null||v<barF)barF=v;
+  s+=`<rect x="${xs(a)-11}" y="${yf(v)-11}" width="${xs(b)-xs(a)+22}" height="22" rx="11" fill="var(--mute)" opacity=".45"/>`;
+  // sous la barre, chaque corde garde la couleur de sa note
+  for(let i=a;i<=b;i++)if(fr[i]===v){inBar.add(i);const k2=Math.min(3,pcs.indexOf((STD[i]+v)%12));
+   s+=`<circle cx="${xs(i)}" cy="${yf(v)}" r="8.5" fill="${ROLEFILL[k2]}"/>`;
+   if(i===a)s+=`<text x="${xs(i)}" y="${yf(v)+4.5}" font-size="12" font-weight="800" fill="${ROLETXT[k2]}" text-anchor="middle">${fg}</text>`}});
+ // numéro de case : toujours à côté du barré, sinon en haut quand l'accord est joué loin du sillet
+ const lab=barF??(base>1?base:null);
+ if(lab!==null)s+=`<text x="${L-15}" y="${yf(lab)+5}" font-size="13" font-weight="800" fill="var(--ink)" text-anchor="end">${lab}</text>`;
  fr.forEach((v,i)=>{if(v===X||v===0||inBar.has(i))return;const m=STD[i]+v,k=Math.min(3,pcs.indexOf(m%12));
   s+=`<circle cx="${xs(i)}" cy="${yf(v)}" r="9" fill="${ROLEFILL[k]}"/>`;
   if(vo.fi[i])s+=`<text x="${xs(i)}" y="${yf(v)+4.5}" font-size="12" font-weight="800" fill="${ROLETXT[k]}" text-anchor="middle">${vo.fi[i]}</text>`});
